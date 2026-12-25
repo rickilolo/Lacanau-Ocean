@@ -8,7 +8,7 @@
 <main><div class="hero"><div><div class="eyebrow">Meuble extérieur · Révision B</div><h1>Un meuble plancha<br>en bois.</h1><p>Une structure rustique sur quatre poteaux, indépendante de la terrasse, avec un plateau, une tablette et un dos ajouré. Plans corrigés et guide de chantier pour fabriquer ensemble.</p><div class="actions"><a class="primary" href="#plans">Voir les plans</a><button class="secondary" onclick="window.print()">Imprimer / PDF</button></div></div><canvas id="hero" width="760" height="500" role="img" aria-label="Perspective du meuble, vue de face et côté droit"></canvas></div>
 <div class="metrics"><div><b>1 195 mm</b><small>Largeur plateau</small></div><div><b>500 mm</b><small>Profondeur</small></div><div><b>880 mm</b><small>Hauteur / terrasse</small></div><div><b>70 × 70</b><small>Section des poteaux (mm)</small></div></div>
 <div class="notice"><strong>Plan de fabrication du bois, pas une validation gaz.</strong> Le positionnement contre le cabanon, le support incombustible et les ancrages dans le sable sont à valider avant la mise en service. Les dessins montrent le meuble seul.</div>
-<section id="plans"><h2>Plans corrigés</h2><p class="sub">Les projections sont calculées d'après les mêmes pièces et coordonnées. En vue normale, les pièces placées devant masquent celles de derrière. Choisis un groupe de pièces pour l’observer séparément. Toutes les cotes sont en millimètres.</p>
+<section id="plans"><h2>Plans corrigés</h2><p class="sub">Les projections sont calculées d'après les mêmes pièces et coordonnées. En plan, l’avant est en bas. En vue normale, les pièces placées devant masquent celles de derrière. Choisis un groupe de pièces pour l’observer séparément. Toutes les cotes sont en millimètres.</p>
 <div class="card"><h3>Explorer la structure</h3><div class="switches" id="layers" aria-label="Groupe de pièces"><button data-layer="all" aria-pressed="true">Meuble entier</button><button data-layer="frame" aria-pressed="false">Ossature</button><button data-layer="top" aria-pressed="false">Plateau</button><button data-layer="shelf" aria-pressed="false">Tablette</button><button data-layer="back" aria-pressed="false">Dos</button></div><div class="legend"><span><i style="background:#b99160"></i>A Poteaux</span><span><i style="background:#c9ae80"></i>B / C Cadres</span><span><i style="background:#a5bd93"></i>T / S Traverses</span><span><i style="background:#e4caa2"></i>D Plateau</span><span><i style="background:#dbb98a"></i>E Tablette</span><span><i style="background:#bf9367"></i>F Dos</span></div><div class="canvaswrap"><canvas id="explore" width="900" height="490" role="img" aria-label="Perspective de la structure"></canvas></div><p class="muted" id="layer-caption">Structure complète représentée, sans plancha ni système d'ancrage définitif.</p></div>
 <div class="grid" style="margin-top:15px">
 <article class="card"><h3>01 — Élévation avant</h3><p class="muted">Depuis la terrasse : les poteaux avant cachent les extrémités du dos F.</p><div class="canvaswrap"><canvas id="front" width="660" height="570" role="img" aria-label="Élévation avant cotée"></canvas></div></article>
@@ -61,19 +61,31 @@ function dimV(g,x,y1,y2,base,label){for(const y of [y1,y2]){ln(g,base,y,x+5,y);l
 function polygon(g,pts,fill,stroke=ink){g.beginPath();pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fillStyle=fill;g.fill();g.strokeStyle=stroke;g.lineWidth=1.1;g.stroke()}
 function tint(hex,f){let n=parseInt(hex.slice(1),16);return '#'+[n>>16,(n>>8)&255,n&255].map(v=>Math.max(0,Math.min(255,Math.round(v*f))).toString(16).padStart(2,'0')).join('')}
 function iso(id,layer='all'){
- const [g,w,h]=ctx(id),scale=Math.min((w-105)/(W*.87+D*.65),(h-68)/(H+DELTA+W*.255+D*.40)),cx=(w-(W*.87+D*.65)*scale)/2+D*.65*scale,cy= h-32-W*.255*scale;
-
- // Correct foremost y is zero; right-hand end is visible. Sort far-to-near by camera depth, split long members at intersections not needed for section views.
- const data=parts.filter(b=>layer==='all'||b.group===layer).slice().sort((a,b)=>(a.x+a.w/2)*.35-(a.y+a.d/2)*.65+(a.z+a.h/2)*.7-((b.x+b.w/2)*.35-(b.y+b.d/2)*.65+(b.z+b.h/2)*.7));
- // project isometric with Y toward upper-left in screen; reverse Y projection vertically to show top toward rear
- const pp=(x,y,z)=>[cx+(x*.87-y*.65)*scale,cy+(x*.255-y*.40-z-DELTA)*scale];
- // Rear plane against ground, front-right view
+ const [g,w,h]=ctx(id);
+ const scale=Math.min((w-65)/(W*.87+D*.70),(h-68)/(H+DELTA+W*.36+D*.34));
+ const cx=(w-(W*.87+D*.70)*scale)/2,cy=h-32-W*.36*scale;
+ const p=(x,y,z)=>[cx+(x*.87+y*.70)*scale,cy+(x*.36-y*.34-z-DELTA)*scale,x*.70-y*.87+z*.55];
+ const data=parts.filter(b=>layer==='all'||b.group===layer);
+ // Depth-buffered projection: unlike painter ordering, long boards cannot incorrectly hide nearer posts.
+ const pixel=g.createImageData(w,h),pix=pixel.data,depth=new Float32Array(w*h);depth.fill(-Infinity);
+ const rgba=hex=>[parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)];
+ const edges=[];
+ function triangle(a,b,c,fill){
+  let den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-8)return;
+  let minx=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),maxx=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0])));
+  let miny=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),maxy=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+  for(let yy=miny;yy<=maxy;yy++)for(let xx=minx;xx<=maxx;xx++){let u=((b[1]-c[1])*(xx+.5-c[0])+(c[0]-b[0])*(yy+.5-c[1]))/den,v=((c[1]-a[1])*(xx+.5-c[0])+(a[0]-c[0])*(yy+.5-c[1]))/den,ww=1-u-v;if(u<-.001||v<-.001||ww<-.001)continue;let z=u*a[2]+v*b[2]+ww*c[2],i=yy*w+xx;if(z>depth[i]){depth[i]=z;let j=i*4;pix[j]=fill[0];pix[j+1]=fill[1];pix[j+2]=fill[2];pix[j+3]=255}}
+ }
+ function face(v,color){let f=rgba(color);triangle(v[0],v[1],v[2],f);triangle(v[0],v[2],v[3],f);for(let i=0;i<4;i++)edges.push([v[i],v[(i+1)%4]])}
  for(const b of data){
   let x=b.x,y=b.y,z=b.z,xx=x+b.w,yy=y+b.d,zz=z+b.h;
-  polygon(g,[pp(x,y,z),pp(xx,y,z),pp(xx,y,zz),pp(x,y,zz)],tint(b.color,.94));
-  polygon(g,[pp(xx,y,z),pp(xx,yy,z),pp(xx,yy,zz),pp(xx,y,zz)],tint(b.color,.79));
-  polygon(g,[pp(x,y,zz),pp(xx,y,zz),pp(xx,yy,zz),pp(x,yy,zz)],tint(b.color,1.08));
+  face([p(x,y,z),p(xx,y,z),p(xx,y,zz),p(x,y,zz)],tint(b.color,.94));
+  face([p(xx,y,z),p(xx,yy,z),p(xx,yy,zz),p(xx,y,zz)],tint(b.color,.78));
+  face([p(x,y,zz),p(xx,y,zz),p(xx,yy,zz),p(x,yy,zz)],tint(b.color,1.08));
  }
+ // Visible edges only, sampled against the same depth buffer.
+ for(const [a,b] of edges){let n=Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]),1)*2;for(let i=0;i<=n;i++){let t=i/n,x=Math.floor(a[0]+(b[0]-a[0])*t),y=Math.floor(a[1]+(b[1]-a[1])*t),z=a[2]+(b[2]-a[2])*t;if(x<0||y<0||x>=w||y>=h)continue;let k=y*w+x;if(z>=depth[k]-3){let j=k*4;pix[j]=55;pix[j+1]=69;pix[j+2]=56;pix[j+3]=255}}}
+ g.putImageData(pixel,0,0);
  txt(g,'Perspective indicative · pieds à ajuster sur place',w/2,h-12,13,'center',dim);
 }
 function elevation(id,view){
@@ -96,11 +108,11 @@ function elevation(id,view){
 }
 function plan(id,kind){
  const [g,w,h]=ctx(id),s=(w-126)/W,x=(w-W*s)/2,y=100;
- const R=b=>box(g,x+b.x*s,y+b.y*s,b.w*s,b.d*s,b.color);
+ const R=b=>box(g,x+b.x*s,y+(D-b.y-b.d)*s,b.w*s,b.d*s,b.color);
  let data=kind==='top'?parts.filter(b=>b.group==='top'):parts.filter(b=>b.id==='A'||(b.group==='frame'&&b.z===(kind==='upper'?783:153)));
- data.sort((a,b)=>a.z-b.z).forEach(b=>{R(b);if(kind!=='top'&&(b.id==='T'||b.id==='S'))txt(g,b.id,x+(b.x+b.w/2)*s,y+(b.y+b.d/2)*s,13,'center',ink,true);if(kind==='top')txt(g,b.id,x+W*s/2,y+(b.y+b.d/2)*s,14,'center',ink,true)});
- if(kind==='lower'){g.setLineDash([5,4]);g.strokeStyle='#46785a';g.lineWidth=2;for(const b of parts.filter(b=>b.id==='E'))g.strokeRect(x+b.x*s,y+b.y*s,b.w*s,b.d*s);g.setLineDash([]);}
- if(kind!=='top'){for(const b of parts.filter(b=>b.id==='A'))txt(g,'A',x+(b.x+35)*s,y+(b.y+35)*s,11,'center',ink,true);txt(g,'B',x+W*s/2,y+37.5*s,13,'center',ink,true);txt(g,'B',x+W*s/2,y+462.5*s,13,'center',ink,true);txt(g,'C',x+37.5*s,y+250*s,12,'center',ink,true);txt(g,'C',x+1157.5*s,y+250*s,12,'center',ink,true)}
+ data.sort((a,b)=>a.z-b.z).forEach(b=>{R(b);if(kind!=='top'&&(b.id==='T'||b.id==='S'))txt(g,b.id,x+(b.x+b.w/2)*s,y+(D-b.y-b.d/2)*s,13,'center',ink,true);if(kind==='top')txt(g,b.id,x+W*s/2,y+(D-b.y-b.d/2)*s,14,'center',ink,true)});
+ if(kind==='lower'){g.setLineDash([5,4]);g.strokeStyle='#46785a';g.lineWidth=2;for(const b of parts.filter(b=>b.id==='E'))g.strokeRect(x+b.x*s,y+(D-b.y-b.d)*s,b.w*s,b.d*s);g.setLineDash([]);}
+ if(kind!=='top'){for(const b of parts.filter(b=>b.id==='A'))txt(g,'A',x+(b.x+35)*s,y+(D-b.y-35)*s,11,'center',ink,true);txt(g,'B',x+W*s/2,y+37.5*s,13,'center',ink,true);txt(g,'B',x+W*s/2,y+462.5*s,13,'center',ink,true);txt(g,'C',x+37.5*s,y+250*s,12,'center',ink,true);txt(g,'C',x+1157.5*s,y+250*s,12,'center',ink,true)}
  dimH(g,x,x+W*s,61,y,'1 195');dimV(g,x-26,y,y+D*s,x,'500');
  if(kind!=='top'){dimH(g,x+15*s,x+1180*s,y+D*s+33,y+D*s,'1 165');dimH(g,x+95*s,x+1100*s,y+D*s+69,y+D*s,'1 005 entraxe pieds');dimV(g,x+W*s+26,y+95*s,y+405*s,x+W*s,'310')}
  txt(g,'AVANT / TERRASSE',w/2,y+D*s+105,15,'center','#527763',true);
